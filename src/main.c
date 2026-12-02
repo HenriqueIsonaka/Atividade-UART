@@ -2,6 +2,7 @@
 #include <zephyr/drivers/uart.h>
 #include <zephyr/kernel.h>
 
+
 /* LED configuration */
 #define LED0_NODE DT_ALIAS(led0)
 #define LED1_NODE DT_ALIAS(led1)
@@ -10,9 +11,12 @@
 #define ID_KL25Z  0b10
 #define NUM_CORES 3
 
+
 static const struct gpio_dt_spec LEDs[NUM_CORES] =  {
      GPIO_DT_SPEC_GET(LED2_NODE, gpios), GPIO_DT_SPEC_GET(LED0_NODE, gpios), GPIO_DT_SPEC_GET(LED1_NODE, gpios),
 };
+
+
 
 
 static const struct device *uart0_dev;
@@ -25,6 +29,7 @@ int CHECK = 0;
 int contador = 0;
 uint8_t buffer[tamanho];
 uint8_t cores [NUM_CORES];
+
 
 void main(void) {
     int start_time;
@@ -41,8 +46,10 @@ void main(void) {
     }
     gpio_pin_configure_dt(&LEDs[2], GPIO_OUTPUT_INACTIVE);
 
+
     /* Get uart0 */
     uart0_dev = DEVICE_DT_GET(DT_NODELABEL(uart0));
+
 
     if (!device_is_ready(uart0_dev)) {
         printk("uart0 não está pronta!\n");
@@ -55,14 +62,14 @@ void main(void) {
                 buffer[contador++] = byte_in;
                 start_time = k_uptime_get(); // Reseta o timeout a cada byte recebido
             } else {
-                // Se demorar mais do que 50ms para o próximo byte chegar, 
+                // Se demorar mais do que 50ms para o próximo byte chegar,
                 // considera o pacote incompleto/inválido e reinicia a leitura.
                 if ((k_uptime_get() - start_time) > 50) {
                     if (contador > 0) {
                         printk("ERRO: Pacote incompleto descartado!\n");
                         contador = 0;
                     }
-                    break; 
+                    break;
                 }
             }
         }
@@ -75,7 +82,7 @@ void main(void) {
         } else {
             cores[0] = 0;
         }
-        
+       
         if(buffer[2] != 0) {
             cores[1] = 1;
         } else {
@@ -85,14 +92,14 @@ void main(void) {
             cores[2] = 1;
         } else {
             cores[2] = 0;
-        } 
+        }
         if (buffer[0] != 0xFF && buffer[0] != 0x00) {
             CHECK = CHECK + 0b1;
-        } 
+        }
         if (buffer[1] != 0xFF && buffer[1] != 0x00) {
             CHECK = CHECK + 0b10;
         }
-        
+       
         if (buffer[2] != 0xFF && buffer[2] != 0x00) {
             CHECK = CHECK + 0b100;
         }
