@@ -1,171 +1,169 @@
-#include <zephyr/drivers/gpio.h>
-#include <zephyr/drivers/uart.h>
+/*
+ * Copyright (c) 2022 Libre Solar Technologies GmbH
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 #include <zephyr/kernel.h>
+#include <zephyr/device.h>
+#include <zephyr/drivers/uart.h>
+#include <zephyr/drivers/gpio.h>
+
+#include <string.h>
+
+/* change this to any other UART peripheral if desired */
+#define UART0_DEVICE_NODE DT_CHOSEN(zephyr_shell_uart)
+#define UART1_DEVICE_NODE DT_NODELABEL(uart1)
+
+#define MSG_SIZE 32
+
+/* queue to store up to 10 messages (aligned to 4-byte boundary) */
+K_MSGQ_DEFINE(uart_msgq0, MSG_SIZE, 10, 4);
+K_MSGQ_DEFINE(uart_msgq1, MSG_SIZE, 10, 4);
+
+static const struct device *const uart0_dev = DEVICE_DT_GET(UART0_DEVICE_NODE);
+const struct device *const uart1_dev = DEVICE_DT_GET(UART1_DEVICE_NODE);
 
 
-/* LED configuration */
-#define LED0_NODE DT_ALIAS(led0)
-#define LED1_NODE DT_ALIAS(led1)
-#define LED2_NODE DT_ALIAS(led2)
-#define tamanho 6
-#define ID_KL25Z  0b10
-#define NUM_CORES 3
+static const struct gpio_dt_spec led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
 
 
-static const struct gpio_dt_spec LEDs[NUM_CORES] =  {
-     GPIO_DT_SPEC_GET(LED2_NODE, gpios), GPIO_DT_SPEC_GET(LED0_NODE, gpios), GPIO_DT_SPEC_GET(LED1_NODE, gpios),
-};
+/* receive buffer used in UART ISR callback */
+static char rx0_buf[MSG_SIZE];
+static int rx0_buf_pos;
+
+static char rx1_buf[MSG_SIZE];
+static int rx1_buf_pos;
 
 
+/*
+ * Read characters from UART until line end is detected. Afterwards push the
+ * data to the message queue.
+ */
+void serial_cb(const struct device *dev, void *user_data)
+{
+	uint8_t c;
+
+	uart_irq_update(uart0_dev);
+
+	if (uart_irq_rx_ready(uart0_dev) <= 0) {
+		return;
+	}
+
+	/* read until FIFO empty */
+	while (uart_fifo_read(uart0_dev, &c, 1) == 1) {
+		if ((c == '\n' || c == '\r') && rx0_buf_pos > 0) {
+			/* terminate string */
+			rx0_buf[rx0_buf_pos] = '\0';
+
+			/* if queue is full, message is silently dropped */
+			k_msgq_put(&uart_msgq0, &rx0_buf, K_NO_WAIT);
+
+			/* reset the buffer (it was copied to the msgq) */
+			rx0_buf_pos = 0;
+		} else if (rx0_buf_pos < (sizeof(rx0_buf) - 1)) {
+			rx0_buf[rx0_buf_pos++] = c;
+		}
+		/* else: characters beyond buffer size are dropped */
+	}
+}
 
 
-static const struct device *uart0_dev;
-int ID;
-int R;
-int G;
-int B;
-int ACAO;
-int CHECK = 0;
-int contador = 0;
-uint8_t buffer[tamanho];
-uint8_t cores [NUM_CORES];
+ static void uart1_isr_wrapper(const void *arg)
+{
+    const struct device *dev = (const struct device *)arg;
+    
+    if (uart_irq_rx_ready(dev)) {
+        uint8_t c;
+        /* Esvazia o FIFO */
+        while(uart_fifo_read(dev, &c, 1) > 0) {
+            if ((c == '\n' || c == '\r') && rx1_buf_pos > 0) {
+			/* terminate string */
+			rx1_buf[rx1_buf_pos] = '\0';
 
+			/* if queue is full, message is silently dropped */
+			k_msgq_put(&uart_msgq1, &rx1_buf, K_NO_WAIT);
 
-void main(void) {
-    int start_time;
-    if (!gpio_is_ready_dt(&LEDs[0])) {
-        return;
+			/* reset the buffer (it was copied to the msgq) */
+			rx1_buf_pos = 0;
+			gpio_pin_toggle_dt(&led);
+		} else if (rx1_buf_pos < (sizeof(rx1_buf) - 1)) {
+			rx1_buf[rx1_buf_pos++] = c;
+		}
+        }
     }
-    gpio_pin_configure_dt(&LEDs[0], GPIO_OUTPUT_INACTIVE);
-    if (!gpio_is_ready_dt(&LEDs[1])) {
-        return;
-    }
-    gpio_pin_configure_dt(&LEDs[1], GPIO_OUTPUT_INACTIVE);
-    if (!gpio_is_ready_dt(&LEDs[2])) {
-        return;
-    }
-    gpio_pin_configure_dt(&LEDs[2], GPIO_OUTPUT_INACTIVE);
+}
+
+void print_uart(char *buf)
+{
+	int msg_len = strlen(buf);
+
+	for (int i = 0; i < msg_len; i++) {
+		uart_poll_out(uart0_dev, buf[i]);
+	}
+}
 
 
-    /* Get uart0 */
-    uart0_dev = DEVICE_DT_GET(DT_NODELABEL(uart0));
+void transmissao(char *buf) {
+    int tamanho_mensagem = strlen(buf);
 
+    for (int i = 0; i<tamanho_mensagem; i++) {
+        uart_poll_out(uart1_dev, buf[i]);
+    }
+}
 
-    if (!device_is_ready(uart0_dev)) {
-        printk("uart0 não está pronta!\n");
-        return;
+int main(void)
+{
+	char tx0_buf[MSG_SIZE];
+    char tx1_buf[MSG_SIZE];
+
+	if (!device_is_ready(uart0_dev)) {
+		printk("UART device not found!");
+		return 0;
+	}
+    if (!device_is_ready(uart1_dev)) {
+		printk("UART device not found!");
+		return 0;
+	}
+
+	/* configure interrupt and callback to receive data */
+	int ret0 = uart_irq_callback_user_data_set(uart0_dev, serial_cb, NULL);
+
+	if (ret0 < 0) {
+		if (ret0 == -ENOTSUP) {
+			printk("Interrupt-driven UART API support not enabled\n");
+		} else if (ret0 == -ENOSYS) {
+			printk("UART device does not support interrupt-driven API\n");
+		} else {
+			printk("Error setting UART callback: %d\n", ret0);
+		}
+		return 0;
+	}
+	uart_irq_rx_enable(uart0_dev);
+
+ 	if (!gpio_is_ready_dt(&led)) {
+        return 0;
     }
-    while (1) {
-        while (contador < tamanho) {
-            uint8_t byte_in;
-            if (uart_poll_in(uart0_dev, &byte_in) == 0) {
-                buffer[contador++] = byte_in;
-                start_time = k_uptime_get(); // Reseta o timeout a cada byte recebido
-            } else {
-                // Se demorar mais do que 50ms para o próximo byte chegar,
-                // considera o pacote incompleto/inválido e reinicia a leitura.
-                if ((k_uptime_get() - start_time) > 50) {
-                    if (contador > 0) {
-                        printk("ERRO: Pacote incompleto descartado!\n");
-                        contador = 0;
-                    }
-                    break;
-                }
-            }
+    gpio_pin_configure_dt(&led, GPIO_OUTPUT_INACTIVE);
+
+	IRQ_CONNECT(UART1_IRQn, 0, uart1_isr_wrapper, uart1_dev, 0);
+    irq_enable(UART1_IRQn);
+
+	print_uart("Hello! I'm your echo bot.\r\n");
+	print_uart("Tell me something and press enter:\r\n");
+
+	UART1->C2 |= (UART_C2_RIE_MASK);
+    while (1) { 
+	/* indefinitely wait for input from the user */
+        while(k_msgq_get(&uart_msgq0, &tx1_buf, K_NO_WAIT) == 0) {
+            transmissao(tx1_buf);
+			transmissao("\r\n");
         }
-        if (contador < tamanho) {
-            continue;
-        }
-        if(contador == tamanho) { // verifica pacotes truncados
-        if(buffer[1] != 0) {
-            cores[0] = 1;
-        } else {
-            cores[0] = 0;
-        }
-       
-        if(buffer[2] != 0) {
-            cores[1] = 1;
-        } else {
-            cores[1] = 0;
-        }
-        if(buffer[3] != 0) {
-            cores[2] = 1;
-        } else {
-            cores[2] = 0;
-        }
-        if (buffer[0] != 0xFF && buffer[0] != 0x00) {
-            CHECK = CHECK + 0b1;
-        }
-        if (buffer[1] != 0xFF && buffer[1] != 0x00) {
-            CHECK = CHECK + 0b10;
-        }
-       
-        if (buffer[2] != 0xFF && buffer[2] != 0x00) {
-            CHECK = CHECK + 0b100;
-        }
-        if (buffer[3] != 0xFF && buffer[3] != 0x00) {
-            CHECK = CHECK + 0b1000;
-        }
-        if (buffer[4] != 0xFF && buffer[4] != 0x00) {
-            CHECK = CHECK + 0b10000;
-        }
-        if(buffer[0] != ID_KL25Z) {
-            printk("ERRO: ID não identificado!\n");
-        } else if(CHECK != buffer[5]) {
-            printk("ERRO: CHECK incorreto!\n");
-        } else {
-            if(buffer[4] == 1) {
-                int i;
-                for(i=0; i<NUM_CORES; i++) {
-                    if(cores[i] == 1) {
-                        gpio_pin_set_dt(&LEDs[i], 1);
-                    }
-                }
-            } else if(buffer[4] == 2) {
-                int i;
-                for(i=0; i<NUM_CORES; i++) {
-                    if(cores[i] == 1) {
-                        gpio_pin_set_dt(&LEDs[i], 0);
-                    }
-                }
-            } else if(buffer[4] == 3) {
-                int i;
-                for(i=0; i<NUM_CORES; i++) {
-                    if(cores[i] == 1) {
-                        gpio_pin_toggle_dt(&LEDs[i]);
-                    }
-                }
-            } else if(buffer[4] == 4) {
-                int i;
-                for(i=0; i<NUM_CORES; i++) {
-                    if(cores[i] == 1) {
-                        gpio_pin_set_dt(&LEDs[i], 1);
-                    }
-                }
-                k_busy_wait(1000000);
-                for(i=0; i<NUM_CORES; i++) {
-                    if(cores[i] == 1) {
-                        gpio_pin_set_dt(&LEDs[i], 0);
-                    }
-                }
-            } else if(buffer[4] == 5) {
-                int i;
-                for(i=0; i<NUM_CORES; i++) {
-                    if(cores[i] == 1) {
-                        gpio_pin_set_dt(&LEDs[i], 1);
-                    }
-                }
-                k_busy_wait(2000000);
-                for(i=0; i<NUM_CORES; i++) {
-                    if(cores[i] == 1) {
-                        gpio_pin_set_dt(&LEDs[i], 0);
-                    }
-                }
-            }
-        }  
+	    while (k_msgq_get(&uart_msgq1, &tx0_buf, K_NO_WAIT) == 0) {
+			print_uart("Echo: ");
+		    print_uart(tx0_buf);
+		    print_uart("\r\n");
+	    }
     }
-   //printk("a");
-    contador = 0;
-    CHECK = 0;
-    }
+	return 0;
 }
