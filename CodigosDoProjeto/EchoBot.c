@@ -52,15 +52,17 @@ void serial_cb(const struct device *dev, void *user_data)
 
 	/* read until FIFO empty */
 	while (uart_fifo_read(uart0_dev, &c, 1) == 1) {
-		if ((c == '\n' || c == '\r') && rx0_buf_pos > 0) {
+		if (c == '\n' || c == '\r') {
+			if( rx0_buf_pos > 0) {
 			/* terminate string */
-			rx0_buf[rx0_buf_pos] = '\0';
+				rx0_buf[rx0_buf_pos] = '\0';
 
 			/* if queue is full, message is silently dropped */
-			k_msgq_put(&uart_msgq0, &rx0_buf, K_NO_WAIT);
+				k_msgq_put(&uart_msgq0, &rx0_buf, K_NO_WAIT);
 
 			/* reset the buffer (it was copied to the msgq) */
-			rx0_buf_pos = 0;
+				rx0_buf_pos = 0;
+			}
 		} else if (rx0_buf_pos < (sizeof(rx0_buf) - 1)) {
 			rx0_buf[rx0_buf_pos++] = c;
 		}
@@ -77,19 +79,21 @@ void serial_cb(const struct device *dev, void *user_data)
         uint8_t c;
         /* Esvazia o FIFO */
         while(uart_fifo_read(dev, &c, 1) > 0) {
-            if ((c == '\n' || c == '\r') && rx1_buf_pos > 0) {
+            if (c == '\n' || c == '\r') {
+				if (rx1_buf_pos > 0) {
 			/* terminate string */
-			rx1_buf[rx1_buf_pos] = '\0';
+					rx1_buf[rx1_buf_pos] = '\0';
 
 			/* if queue is full, message is silently dropped */
-			k_msgq_put(&uart_msgq1, &rx1_buf, K_NO_WAIT);
+					k_msgq_put(&uart_msgq1, &rx1_buf, K_NO_WAIT);
 
 			/* reset the buffer (it was copied to the msgq) */
-			rx1_buf_pos = 0;
+					rx1_buf_pos = 0;
+				}
 			gpio_pin_toggle_dt(&led);
-		} else if (rx1_buf_pos < (sizeof(rx1_buf) - 1)) {
-			rx1_buf[rx1_buf_pos++] = c;
-		}
+			} else if (rx1_buf_pos < (sizeof(rx1_buf) - 1)) {
+				rx1_buf[rx1_buf_pos++] = c;
+			}
         }
     }
 }
