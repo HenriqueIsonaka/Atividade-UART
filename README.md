@@ -141,3 +141,5 @@ Na implementação, foi estabelecido que o microcontrolador, determinado como mi
 
 OBS: Por compartilharem o mesmo barramento e o código não ter um mecanismo de sincronismo mais completo, acaba que às vezes uma mensagem de um microcontrolador acaba interferindo em outra.
 
+<img width="1200" height="1600" alt="WhatsApp Image 2026-12-07 at 23 25 31" src="https://github.com/user-attachments/assets/79a2dba0-ab99-49ab-8616-73808e37196f" />
+Foto da montagem com botão
